@@ -1,0 +1,64 @@
+[workspace]
+members = [
+    "crates/pir-core",
+    "crates/pir-transport",
+    "crates/pir-server",
+    "crates/pir-hf-loader",
+    "crates/pir-sdk",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/example/pir-llm"
+
+[workspace.dependencies]
+# Internal
+pir-core = { path = "crates/pir-core" }
+pir-transport = { path = "crates/pir-transport" }
+pir-server = { path = "crates/pir-server" }
+pir-hf-loader = { path = "crates/pir-hf-loader" }
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# HTTP
+axum = "0.8"
+reqwest = { version = "0.12", features = ["json"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Crypto / math
+rand = "0.8"
+rand_chacha = "0.3"
+subtle = "2"
+
+# Model loading
+safetensors = "0.5"
+
+# Parallelism
+rayon = "1"
+
+# CLI
+clap = { version = "4", features = ["derive"] }
+
+# Tracing
+tracing = "0.1"
+tracing-subscriber = "0.3"
+
+# Testing
+proptest = "1"
+criterion = "0.5"
+
+# gRPC (optional, Phase 2+)
+# tonic = "0.12"
+# prost = "0.13"
+
+# Inference (Phase 3)
+# candle-core = "0.8"
+# candle-nn = "0.8"
+# tokenizers = "0.21"

@@ -1,0 +1,19 @@
+[package]
+name = "pir-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "pir-llm"
+path = "src/cli.rs"
+
+[dependencies]
+tokio.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+pir-core.workspace = true
+pir-transport.workspace = true
+pir-server.workspace = true
+pir-hf-loader.workspace = true
