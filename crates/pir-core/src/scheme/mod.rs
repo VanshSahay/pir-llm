@@ -1,3 +1,5 @@
+pub mod additive;
+
 use crate::field::FieldElement;
 use rand_chacha::ChaCha20Rng;
 

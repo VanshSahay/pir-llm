@@ -101,6 +101,7 @@ impl PirScheme for AdditivePir {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::field::M31;
     use rand::SeedableRng;
 
     /// Build a tiny synthetic embedding table for testing.
@@ -110,7 +111,7 @@ mod tests {
         (0..vocab_size)
             .map(|_| {
                 (0..d_model)
-                    .map(|_| (rng.next_u32() % 65536) as i16 - 32768)
+                    .map(|_| ((rng.next_u32() % 65536) as i32 - 32768) as i16)
                     .collect()
             })
             .collect()

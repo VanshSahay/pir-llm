@@ -33,6 +33,11 @@ impl Default for TransportConfig {
 }
 
 impl ReplicaClient {
+    /// Return the base URL of this replica.
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
     /// Create a new client pointing at a replica's base URL.
     ///
     /// `base_url` should be like `http://127.0.0.1:3001`.
