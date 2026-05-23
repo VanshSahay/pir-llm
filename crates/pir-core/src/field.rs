@@ -32,18 +32,22 @@ impl FieldElement {
     }
 
     /// Create a FieldElement from a u128, reducing mod M31.
+    ///
+    /// Uses the Mersenne prime property 2^31 ≡ 1 (mod M31):
+    /// Split the 128-bit value into 31-bit chunks, sum them, then reduce.
     pub fn from_u128(value: u128) -> Self {
-        // Reduce u128 in two steps: take low 93 bits, reduce; then fold in high bits
-        let lo = (value & ((1u128 << 93) - 1)) as u64;
-        let hi = (value >> 93) as u64;
-        let reduced_lo = reduce_mod_m31_full(lo);
-        // hi * 2^93 mod M31. 2^93 mod M31 = 2^(93 mod 31) mod M31 = 2^0 = 1.
-        // Wait, for Mersenne primes, 2^k ≡ 2^(k mod 31) (mod 2^31-1).
-        // 2^31 ≡ 1 (mod M31), so 2^93 = 2^(3*31) ≡ 1 (mod M31).
-        // So hi * 2^93 mod M31 = hi mod M31.
-        // Actually more precisely: hi * 2^93 ≡ hi * 1 = hi (mod M31).
-        let reduced_hi = reduce_mod_m31_full(hi);
-        FieldElement(add_mod_m31(reduced_lo, reduced_hi))
+        // Split into 31-bit segments. Since 2^(31k) ≡ 1 (mod M31) for all k,
+        // the sum of segments is congruent to the original value.
+        let s0 = (value & 0x7FFF_FFFF) as u64;
+        let s1 = ((value >> 31) & 0x7FFF_FFFF) as u64;
+        let s2 = ((value >> 62) & 0x7FFF_FFFF) as u64;
+        let s3 = ((value >> 93) & 0x7FFF_FFFF) as u64;
+        let s4 = (value >> 124) as u64; // at most 4 bits (value < 2^128)
+
+        let sum = s0 + s1 + s2 + s3 + s4;
+        // sum ≤ 5 * (2^31 - 1) + 15 ≈ 1.07e10, fits in u64.
+        // Now reduce this u64 value.
+        FieldElement(reduce_mod_m31(sum))
     }
 
     /// Return the raw u32 representation.
@@ -140,20 +144,6 @@ fn reduce_mod_m31(x: u64) -> u32 {
     let over = (reduced >= M31) as u32; // 1 if reduced >= M31, else 0
     let mask = over.wrapping_neg(); // 0xFFFFFFFF if over=1, 0x00000000 if over=0
     (sub & mask) | (reduced & !mask)
-}
-
-/// Full reduction for arbitrary u64 values (handles values up to ~M31^2).
-/// Same algorithm, but may need two iterations of reduction.
-#[inline]
-fn reduce_mod_m31_full(x: u64) -> u32 {
-    // First reduction
-    let v = ((x & M31 as u64) + (x >> 31)) as u32;
-    // Second reduction (v ≤ 2^32 - 3, so one more is enough)
-    if v >= M31 {
-        v - M31
-    } else {
-        v
-    }
 }
 
 // ---- Trait implementations ----
