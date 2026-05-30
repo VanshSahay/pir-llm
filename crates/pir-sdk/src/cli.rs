@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tracing::info;
 
+mod demo;
+
 /// PIR-LLM: Private Information Retrieval for local LLM embedding tables.
 #[derive(Parser)]
 #[command(name = "pir-llm", version, about)]
@@ -55,6 +57,21 @@ enum Command {
         #[arg(long, default_value = "pir-replica")]
         replica_binary: String,
     },
+
+    /// Start the web demo UI for interactive PIR queries.
+    Demo {
+        /// Path to the model directory (containing safetensors + tokenizer.json).
+        #[arg(short, long)]
+        model: PathBuf,
+
+        /// Comma-separated replica URLs.
+        #[arg(short, long, default_value = "http://127.0.0.1:3001,http://127.0.0.1:3002")]
+        replicas: String,
+
+        /// Port for the demo web server.
+        #[arg(long, default_value = "8080")]
+        port: u16,
+    },
 }
 
 #[tokio::main]
@@ -79,6 +96,22 @@ async fn main() {
             replica_binary,
         } => {
             run_serve(&model, replicas, base_port, &replica_binary).await;
+        }
+        Command::Demo {
+            model,
+            replicas,
+            port,
+        } => {
+            let replica_urls: Vec<String> = replicas
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+
+            if let Err(e) = demo::run_demo_server(&model, replica_urls, port).await {
+                eprintln!("Demo server error: {}", e);
+                std::process::exit(1);
+            }
         }
     }
 }

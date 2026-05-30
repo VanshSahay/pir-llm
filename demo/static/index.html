@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PIR-LLM</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:opsz,wght@9..40,500;9..40,700;9..40,900&display=swap');
+
+  :root {
+    --bg: #0d0d0d;
+    --surface: #141414;
+    --border: #2a2a2a;
+    --text: #f0f0f0;
+    --muted: #888;
+    --accent: #FFD700;
+    --cyan: #00E5FF;
+    --pink: #FF3366;
+    --lime: #B2FF00;
+    --orange: #FF6600;
+    --white: #ffffff;
+    --shadow: 4px 4px 0px #000;
+    --border-w: 3px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    letter-spacing: -0.2px;
+  }
+
+  /* ── Header ── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 28px;
+    border-bottom: var(--border-w) solid var(--border);
+    background: var(--surface);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+  .logo {
+    font-size: 22px;
+    font-weight: 900;
+    letter-spacing: -0.5px;
+  }
+  .logo span { color: var(--accent); }
+  .logo .slash { color: var(--pink); margin: 0 2px; }
+  .stats-row {
+    display: flex;
+    gap: 24px;
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .stats-row .stat {
+    text-align: center;
+  }
+  .stats-row .stat b {
+    display: block;
+    font-size: 16px;
+    color: var(--text);
+  }
+
+  /* ── Main grid ── */
+  main {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 28px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+  }
+  .full { grid-column: 1 / -1; }
+
+  /* ── Cards ── */
+  .card {
+    background: var(--surface);
+    border: var(--border-w) solid var(--border);
+    padding: 20px 24px;
+    position: relative;
+  }
+  .card::after {
+    content: '';
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    width: 100%;
+    height: 100%;
+    border: var(--border-w) solid var(--border);
+    z-index: -1;
+    pointer-events: none;
+  }
+  .card h2 {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: var(--muted);
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .card h2::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    background: var(--accent);
+  }
+
+  /* ── Query bar ── */
+  #query-panel { padding-bottom: 16px; }
+  .input-row {
+    display: flex;
+    gap: 0;
+    border: var(--border-w) solid var(--border);
+    background: #000;
+  }
+  .input-row input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    padding: 14px 18px;
+    font-size: 16px;
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-weight: 500;
+    outline: none;
+  }
+  .input-row input::placeholder { color: #444; }
+  .input-row button {
+    background: var(--accent);
+    color: #000;
+    border: none;
+    border-left: var(--border-w) solid var(--border);
+    padding: 14px 28px;
+    font-size: 14px;
+    font-weight: 900;
+    font-family: 'DM Sans', sans-serif;
+    cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    transition: filter 0.1s;
+  }
+  .input-row button:hover { filter: brightness(1.1); }
+  .input-row button:active { filter: brightness(0.9); }
+  .input-row button:disabled { opacity: 0.4; cursor: default; filter: none; }
+  #result-bar {
+    margin-top: 12px;
+    font-size: 12px;
+    font-family: 'Space Mono', monospace;
+    color: var(--muted);
+    min-height: 18px;
+  }
+  #result-bar b { color: var(--cyan); font-weight: 700; }
+  #result-bar .err { color: var(--pink); }
+
+  /* ── Query Viz ── */
+  .viz-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .strip-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .strip-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    width: 100px;
+    text-align: right;
+    flex-shrink: 0;
+  }
+  .strip-label.rnd { color: var(--cyan); }
+  .strip-label.key { color: var(--accent); }
+  .strip-canvas {
+    flex: 1;
+    height: 40px;
+    overflow: hidden;
+    border: 2px solid var(--border);
+    background: #000;
+  }
+  .strip-canvas canvas { width: 100%; height: 100%; }
+  .strip-stats {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    color: var(--muted);
+    width: 120px;
+    flex-shrink: 0;
+  }
+  .viz-note {
+    margin-top: 14px;
+    font-size: 11px;
+    font-family: 'Space Mono', monospace;
+    color: var(--muted);
+    line-height: 1.6;
+    border-top: 2px solid var(--border);
+    padding-top: 12px;
+  }
+  .viz-note b { font-weight: 700; }
+  .viz-note .rnd { color: var(--cyan); }
+  .viz-note .key { color: var(--accent); }
+
+  /* ── Embedding chart ── */
+  #embed-chart-wrapper { height: 260px; }
+  #embed-chart-wrapper canvas { width: 100% !important; }
+
+  /* ── Similarity ── */
+  #sim-container {
+    overflow: auto;
+    max-height: 350px;
+  }
+  #sim-table {
+    border-collapse: collapse;
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    width: 100%;
+  }
+  #sim-table th, #sim-table td {
+    padding: 5px 10px;
+    text-align: center;
+    white-space: nowrap;
+    border: 1px solid var(--border);
+  }
+  #sim-table th {
+    font-weight: 700;
+    color: var(--muted);
+    background: var(--surface);
+    position: sticky;
+    top: 0;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-size: 10px;
+  }
+  .sim-cell {
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+  }
+  .word-label { color: var(--text); font-weight: 700; }
+
+  /* ── Response ── */
+  #response-panel {
+    max-height: 340px;
+    overflow-y: auto;
+  }
+  #response-content {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    line-height: 1.8;
+    color: var(--cyan);
+    background: #000;
+    border: 2px solid var(--border);
+    padding: 16px 20px;
+    word-break: break-all;
+  }
+  .resp-header {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .resp-header b { color: var(--text); }
+  .resp-val { color: var(--cyan); }
+  .resp-val.neg { color: var(--pink); }
+  .resp-dim {
+    display: inline-block;
+    margin: 0 1px;
+  }
+
+  /* ── History ── */
+  #history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 250px;
+    overflow-y: auto;
+  }
+  .history-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+    background: #000;
+    border: 2px solid var(--border);
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+  }
+  .history-text { font-weight: 700; color: var(--text); }
+  .history-meta { font-size: 10px; color: var(--muted); }
+  .history-time { color: var(--cyan); font-weight: 700; }
+
+  /* ── Empty state ── */
+  .empty {
+    color: var(--muted);
+    font-size: 13px;
+    font-family: 'Space Mono', monospace;
+    padding: 12px 0;
+  }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+    .stats-row { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">PIR<span class="slash">/</span><span>LLM</span></div>
+  <div class="stats-row" id="sys-stats">INITIALIZING...</div>
+</header>
+
+<main>
+  <!-- Query -->
+  <section class="card full" id="query-panel">
+    <h2>Query</h2>
+    <div class="input-row">
+      <input id="query-input" type="text"
+             placeholder="Type a word and press Enter..."
+             autofocus autocomplete="off">
+      <button id="query-btn" onclick="doQuery()">Look Up</button>
+    </div>
+    <div id="result-bar"></div>
+  </section>
+
+  <!-- Query visualization -->
+  <section class="card" id="viz-panel">
+    <h2>Replica View</h2>
+    <div class="viz-strip" id="viz-strips"></div>
+    <div class="viz-note">
+      <span class="rnd">Replicas 1..N-1</span> receive <b style="color:var(--cyan)">uniform random noise</b>.
+      <span class="key">Replica N</span> receives a <b style="color:var(--accent)">correction term</b>.
+      All vectors are <b>statistically indistinguishable</b> &mdash; no single replica can learn which token was queried.
+    </div>
+  </section>
+
+  <!-- Embedding -->
+  <section class="card" id="embed-panel">
+    <h2>Embedding</h2>
+    <div id="embed-chart-wrapper">
+      <canvas id="embed-chart"></canvas>
+    </div>
+  </section>
+
+  <!-- Response -->
+  <section class="card full" id="response-panel">
+    <h2>Response</h2>
+    <div id="response-content">
+      <p class="empty">Query a word to see the retrieved embedding.</p>
+    </div>
+  </section>
+
+  <!-- Similarity -->
+  <section class="card" id="sim-panel">
+    <h2>Similarities</h2>
+    <div id="sim-container">
+      <p class="empty">Query a few words to see cosine similarities.</p>
+    </div>
+  </section>
+
+  <!-- History -->
+  <section class="card" id="history-panel">
+    <h2>History</h2>
+    <div id="history-list">
+      <p class="empty">No queries yet.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+let embedChart = null;
+let vocabSize = 0;
+
+(async function init() {
+  try {
+    const r = await fetch('/api/stats');
+    const s = await r.json();
+    vocabSize = s.vocab_size;
+    document.getElementById('sys-stats').innerHTML =
+      `<div class="stat">VOCAB<b>${(s.vocab_size/1000).toFixed(1)}K</b></div>` +
+      `<div class="stat">DIM<b>${s.d_model}</b></div>` +
+      `<div class="stat">REPLICAS<b>${s.replicas.length}</b></div>` +
+      `<div class="stat">QUERIES<b>${s.queries_served}</b></div>`;
+  } catch(e) {
+    document.getElementById('sys-stats').innerHTML = 'OFFLINE';
+  }
+  document.getElementById('query-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') doQuery();
+  });
+})();
+
+async function doQuery() {
+  const inp = document.getElementById('query-input');
+  const btn = document.getElementById('query-btn');
+  const bar = document.getElementById('result-bar');
+  const text = inp.value.trim();
+  if (!text) return;
+
+  btn.disabled = true;
+  btn.textContent = '...';
+  bar.innerHTML = '';
+
+  try {
+    const r = await fetch('/api/query', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text})
+    });
+    const data = await r.json();
+
+    const tokens = data.results.map(r =>
+      `<b>${r.word}</b>`
+    ).join(' + ');
+    bar.innerHTML = `${tokens} &rarr; <b>${data.total_time_ms}ms</b>`;
+
+    if (data.query_vectors) renderQueryVectors(data.query_vectors, data.queried_token);
+    renderEmbedding(data.results);
+    renderResponse(data.results, data.d_model);
+    if (data.sim_words && data.sim_words.length > 1) renderSimMatrix(data.sim_words, data.sim_matrix);
+    renderHistory(data.history);
+
+    inp.value = '';
+    inp.focus();
+  } catch(e) {
+    bar.innerHTML = `<span class="err">ERROR: ${e.message}</span>`;
+  }
+  btn.disabled = false;
+  btn.textContent = 'Look Up';
+}
+
+// ── Query vector strips ──
+function renderQueryVectors(queryVecs, queriedToken) {
+  const container = document.getElementById('viz-strips');
+  container.innerHTML = '';
+
+  for (const qv of queryVecs) {
+    const row = document.createElement('div');
+    row.className = 'strip-row';
+
+    const label = document.createElement('div');
+    label.className = 'strip-label ' + (qv.replica < queryVecs.length - 1 ? 'rnd' : 'key');
+    label.textContent = qv.label;
+    row.appendChild(label);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'strip-canvas';
+    const canvas = document.createElement('canvas');
+    wrap.appendChild(canvas);
+    row.appendChild(wrap);
+
+    const stats = document.createElement('div');
+    stats.className = 'strip-stats';
+    stats.innerHTML = `&mu;${qv.mean.toFixed(3)} &sigma;${qv.std.toFixed(3)}`;
+    row.appendChild(stats);
+
+    container.appendChild(row);
+
+    requestAnimationFrame(() => {
+      const w = wrap.clientWidth;
+      const h = 40;
+      canvas.width = w * devicePixelRatio;
+      canvas.height = h * devicePixelRatio;
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      const ctx = canvas.getContext('2d');
+      ctx.scale(devicePixelRatio, devicePixelRatio);
+
+      const barW = w / qv.sample.length;
+      for (let i = 0; i < qv.sample.length; i++) {
+        const val = qv.sample[i] / 2147483647;
+        const hue = 200 + val * 50;
+        const sat = 40 + val * 40;
+        const lit = 25 + val * 25;
+        ctx.fillStyle = `hsl(${hue}, ${sat}%, ${lit}%)`;
+        const barH = Math.max(1, val * h);
+        ctx.fillRect(i * barW, h - barH, Math.max(1, barW), barH);
+      }
+      if (queriedToken !== null && queriedToken < qv.sample.length) {
+        const x = queriedToken * barW;
+        ctx.fillStyle = qv.replica < queryVecs.length - 1 ? '#FF3366' : '#FFD700';
+        ctx.fillRect(x, 0, Math.max(2, barW), h);
+      }
+    });
+  }
+}
+
+// ── Response values ──
+function renderResponse(results, dModel) {
+  const container = document.getElementById('response-content');
+  if (!results.length) return;
+
+  // For multi-token, show all
+  let html = '';
+  for (const r of results) {
+    html += `<div class="resp-header">Token <b>${r.word}</b> (id=${r.token_id}) &mdash; ${dModel} dimensions</div>`;
+    html += '<div>';
+    for (let i = 0; i < r.embedding.length; i++) {
+      const v = r.embedding[i];
+      const cls = v >= 0 ? 'resp-val' : 'resp-val neg';
+      html += `<span class="resp-dim ${cls}">${v.toFixed(6)}</span>`;
+      if (i < r.embedding.length - 1) html += ' ';
+    }
+    html += '</div>';
+  }
+  container.innerHTML = html;
+}
+
+// ── Embedding bar chart ──
+function renderEmbedding(results) {
+  const ctx = document.getElementById('embed-chart');
+  if (embedChart) embedChart.destroy();
+
+  const emb = results[0].embedding;
+  const nShow = Math.min(64, emb.length);
+  const step = Math.max(1, Math.floor(emb.length / nShow));
+  const labels = [], values = [];
+  for (let i = 0; i < nShow; i++) { labels.push(''); values.push(emb[i * step]); }
+
+  embedChart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{
+        data: values,
+        backgroundColor: values.map(v =>
+          v > 0 ? 'rgba(0,229,255,0.7)' : 'rgba(255,51,102,0.7)'
+        ),
+        borderColor: values.map(v =>
+          v > 0 ? '#00E5FF' : '#FF3366'
+        ),
+        borderWidth: 1,
+        borderRadius: 0,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 150 },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: ctx => ctx.raw.toFixed(6) } }
+      },
+      scales: {
+        x: {
+          display: true,
+          ticks: { color: '#555', font: { size: 9, family: 'Space Mono' } },
+          grid: { display: false }
+        },
+        y: {
+          ticks: { color: '#555', font: { size: 9, family: 'Space Mono' } },
+          grid: { color: '#1a1a1a' },
+          border: { color: '#2a2a2a', width: 2 }
+        }
+      }
+    }
+  });
+}
+
+// ── Similarity ──
+function renderSimMatrix(words, matrix) {
+  const container = document.getElementById('sim-container');
+
+  let html = '<table id="sim-table"><tr><th></th>';
+  for (const w of words) {
+    const s = w.length > 10 ? w.slice(0,9) + '…' : w;
+    html += `<th>${s}</th>`;
+  }
+  html += '</tr>';
+
+  for (let i = 0; i < words.length; i++) {
+    const s = words[i].length > 10 ? words[i].slice(0,9) + '…' : words[i];
+    html += `<tr><td class="word-label">${s}</td>`;
+    for (let j = 0; j < words.length; j++) {
+      const v = matrix[i][j];
+      // Cyan for positive, pink for negative, intensity = magnitude
+      const t = Math.abs(v);
+      let bg, fg;
+      if (v >= 0) {
+        const r = Math.round(10 + (1-t) * 10);
+        const g = Math.round(20 + t * 180);
+        const b = Math.round(25 + t * 200);
+        bg = `rgb(${r},${g},${b})`;
+        fg = t > 0.5 ? '#fff' : '#ccc';
+      } else {
+        const r = Math.round(25 + t * 200);
+        const g = Math.round(20 + (1-t) * 10);
+        const b = Math.round(30 + (1-t) * 10);
+        bg = `rgb(${r},${g},${b})`;
+        fg = t > 0.5 ? '#fff' : '#ccc';
+      }
+      html += `<td class="sim-cell" style="background:${bg};color:${fg}">${v.toFixed(2)}</td>`;
+    }
+    html += '</tr>';
+  }
+  html += '</table>';
+  container.innerHTML = html;
+}
+
+// ── History ──
+function renderHistory(history) {
+  const container = document.getElementById('history-list');
+  if (!history.length) {
+    container.innerHTML = '<p class="empty">No queries yet.</p>';
+    return;
+  }
+  container.innerHTML = history.map(h => `
+    <div class="history-item">
+      <span class="history-text">${h.text}</span>
+      <span class="history-meta">${h.tokens} tokens</span>
+      <span class="history-time">${h.time_ms}ms</span>
+    </div>
+  `).join('');
+}
+</script>
+</body>
+</html>

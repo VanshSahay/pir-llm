@@ -26,6 +26,7 @@ pub enum LoadError {
     Safetensors(String),
     MissingTensor(String),
     EmptyTable,
+    UnsupportedDtype(String),
 }
 
 impl std::fmt::Display for LoadError {
@@ -35,6 +36,7 @@ impl std::fmt::Display for LoadError {
             LoadError::Safetensors(msg) => write!(f, "Safetensors error: {}", msg),
             LoadError::MissingTensor(name) => write!(f, "Tensor '{}' not found in model", name),
             LoadError::EmptyTable => write!(f, "Embedding table is empty"),
+            LoadError::UnsupportedDtype(dt) => write!(f, "Unsupported dtype: {}", dt),
         }
     }
 }
@@ -56,6 +58,63 @@ const EMBED_TENSOR_NAMES: &[&str] = &[
     "model.decoder.embed_tokens.weight",
     "lm_head.weight", // often tied with embed_tokens
 ];
+
+/// Convert raw tensor bytes to f32 based on dtype.
+fn convert_to_f32(data: &[u8], dtype: safetensors::Dtype) -> Result<Vec<f32>, String> {
+    match dtype {
+        safetensors::Dtype::F32 => Ok(data
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect()),
+        safetensors::Dtype::BF16 => Ok(data
+            .chunks_exact(2)
+            .map(|b| {
+                let bits = u16::from_le_bytes([b[0], b[1]]) as u32;
+                f32::from_bits(bits << 16)
+            })
+            .collect()),
+        safetensors::Dtype::F16 => Ok(data
+            .chunks_exact(2)
+            .map(|b| {
+                let bits = u16::from_le_bytes([b[0], b[1]]);
+                half_to_f32(bits)
+            })
+            .collect()),
+        other => Err(format!("{:?}", other)),
+    }
+}
+
+/// Convert a half-precision (IEEE 754-2008) float to f32.
+fn half_to_f32(h: u16) -> f32 {
+    let h = h as u32;
+    let sign = (h >> 15) & 1;
+    let exp = (h >> 10) & 0x1F;
+    let mant = h & 0x3FF;
+
+    if exp == 0 {
+        // Zero or subnormal
+        if mant == 0 {
+            f32::from_bits(sign << 31)
+        } else {
+            // Subnormal: convert to normalized f32
+            let e = mant.leading_zeros() - 21; // 32-11 = 21
+            let m = (mant << (14 + e)) & 0x7F_FFFF;
+            let exp_f32 = 127 - 14 - e;
+            f32::from_bits((sign << 31) | ((exp_f32 as u32) << 23) | (m & 0x7F_FFFF))
+        }
+    } else if exp == 0x1F {
+        // Infinity or NaN
+        if mant == 0 {
+            f32::from_bits((sign << 31) | 0x7F80_0000) // infinity
+        } else {
+            f32::from_bits((sign << 31) | 0x7FC0_0000) // NaN (quiet)
+        }
+    } else {
+        // Normalized
+        let exp_f32 = (exp as u32) + 127 - 15;
+        f32::from_bits((sign << 31) | (exp_f32 << 23) | (mant << 13))
+    }
+}
 
 /// Load the embedding table from a safetensors file.
 ///
@@ -94,12 +153,9 @@ pub fn load_embedding_table_from_bytes(data: &[u8]) -> Result<EmbeddingTable, Lo
                 return Err(LoadError::EmptyTable);
             }
 
-            // Convert raw bytes to f32
-            let f32_data = tensor
-                .data()
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                .collect::<Vec<f32>>();
+            // Convert raw bytes to f32 based on dtype
+            let f32_data = convert_to_f32(tensor.data(), tensor.dtype())
+                .map_err(|e| LoadError::UnsupportedDtype(e))?;
 
             // Quantize to int16
             let (quantized, scale) = quantize::symmetric_quantize_f32_to_i16(&f32_data);
