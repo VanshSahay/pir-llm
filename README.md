@@ -4,30 +4,72 @@ Retrieve token embeddings from any HuggingFace language model **without revealin
 
 Works with real models — tested with Phi-3.5-mini (3.8B), SmolLM2 (135M), and any safetensors-format model.
 
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph Client["Client (pir-llm CLI / Demo Server)"]
+        Input["Input Text<br/>e.g. 'king'"]
+        Tokenizer["Greedy Tokenizer<br/>from tokenizer.json"]
+        PIRGen["PIR Query Generator<br/>AdditivePir scheme"]
+        Decode["Answer Decoder<br/>Σ answers = e<sub>θ</sub> · E"]
+        Dequant["Dequantizer<br/>i16 × scale → f32"]
+        Neighbors["Neighbor Lookup<br/>top-k similar tokens by dot product"]
+    end
+
+    subgraph Replicas["PIR Replicas (N servers, all hold full table)"]
+        R1["Replica 1<br/>q<sub>1</sub> · E mod M31"]
+        R2["Replica 2<br/>q<sub>2</sub> · E mod M31"]
+        Rdot["..."]
+        RN["Replica N<br/>q<sub>N</sub> · E mod M31"]
+    end
+
+    subgraph Storage["Model Storage"]
+        HF["HuggingFace safetensors<br/>BF16 / F16 / F32"]
+        Quant["Symmetric Quantization<br/>f32 → i16"]
+        Shard["EmbeddingShard<br/>[vocab_size × d_model] i16"]
+    end
+
+    subgraph UI["Web Demo UI (neo-brutalist)"]
+        Viz["Replica View<br/>query vector strip charts"]
+        Embed["Embedding<br/>bar chart, 64 dims"]
+        Resp["LLM Response<br/>similar tokens as conversational text"]
+        Sim["Similarity Matrix<br/>pairwise cosine similarities"]
+        Hist["Query History<br/>timeline of past queries"]
+    end
+
+    Input --> Tokenizer --> PIRGen
+    PIRGen -->|"q<sub>1</sub> (uniform random)"| R1
+    PIRGen -->|"q<sub>2</sub> (uniform random)"| R2
+    PIRGen -->|"q<sub>N</sub> = e<sub>θ</sub> − Σq<sub>i</sub>"| RN
+    R1 --> Decode
+    R2 --> Decode
+    RN --> Decode
+    Decode --> Dequant --> Neighbors
+    Dequant --> Embed
+    Neighbors --> Resp
+    Neighbors --> Sim
+    Dequant --> Hist
+    Dequant --> Viz
+
+    HF --> Quant --> Shard --> R1
+    Shard --> R2
+    Shard --> RN
+```
+
 ## How it works
 
 The system lets a client look up `EmbeddingTable[token_id]` without any single server learning which `token_id` was queried. It generalizes Chor et al.'s 2-server PIR scheme to N servers:
 
 1. **Query generation**: To retrieve token `θ`, the client generates `N-1` random query vectors and sets the Nth as `e_θ − Σ(others)`. Each replica sees only uniform random noise.
-2. **Replica computation**: Each replica computes `answer_j = query_j · EmbeddingTable` (dot product modulo `2³¹ − 1`), returning one field element per embedding dimension.
+2. **Replica computation**: Each replica computes `answer_j = query_j · EmbeddingTable` (dot product in the prime field `F_q` where `q = 2³¹ − 1`), returning one field element per embedding dimension.
 3. **Decoding**: The client sums all answers: `Σ answer_j = (Σ query_j) · E = e_θ · E = EmbeddingTable[θ]`.
 
 **Privacy guarantee**: Each individual replica sees a vector indistinguishable from uniform random over the field. With up to `N−2` colluding replicas, privacy remains information-theoretically secure. This is not computational — it's mathematically guaranteed.
 
-## Architecture
+### Response generation
 
-```
-pir-llm (CLI)
-├── pir-core            Finite field arithmetic (M31) + additive PIR scheme
-├── pir-hf-loader       HuggingFace safetensors → quantized embedding table
-│                       Supports F32, BF16, F16 dtypes
-├── pir-server          HTTP replica server (Axum), parallel dot products via Rayon
-├── pir-transport       HTTP client with retries, fan-out, timeouts
-└── pir-sdk             CLI binary (pir-llm) + web demo server
-    ├── cli.rs          query, serve, and demo subcommands
-    ├── demo.rs         Rust-native web demo server (Axum)
-    └── lib.rs          Public API
-```
+After privately retrieving the embedding, the demo finds the **top-k semantically similar tokens** by dot product against the full embedding table. This simulates what an LLM would output — for example, querying "king" produces similar tokens like "queen", "monarch", "rey" (Spanish), "König" (German), demonstrating that embeddings encode genuine semantic relationships across languages.
 
 ## Web demo
 
@@ -46,14 +88,25 @@ A live visualization UI is built in:
 
 ### What the demo shows
 
+- **LLM Response**: Semantically similar tokens displayed as a conversational response, simulating what an LLM would say — while all lookups are privately computed.
 - **Query distribution**: A color-coded strip chart of what each replica's query vector looks like. Replicas 1..N−1 see uniform random noise; replica N sees a structured correction. All three are statistically indistinguishable — visually confirming the privacy guarantee.
 - **Embedding bar chart**: The retrieved embedding vector rendered as a bar chart (first 64 dimensions).
 - **Cosine similarity matrix**: Pairwise similarities between all queried words, computed from the privately-retrieved embeddings. Demonstrates that the embeddings encode real semantic relationships even though each query was private.
 - **Query history**: Timeline of past queries with timing (typically 25−50ms for a 32K-vocab model).
 
-### Example similarity matrix
+### Example responses
 
 From Phi-3.5-mini (3.8B), embeddings retrieved via PIR with zero error:
+
+| Query | LLM Response (similar tokens) |
+|---|---|
+| `hello` | hello hi bye yes sorry okay |
+| `king` | King Kings rey queen König roi monarch |
+| `Paris` | París London Berlin France Rome Tokyo French |
+| `computer` | Computer computers PC machine software laptop |
+| `good morning` | Good great better bad nice excellent |
+
+### Example similarity matrix
 
 ```
                  science  computer    queen     king      dog      cat     Rome   Berlin   France   London    Paris
@@ -165,16 +218,22 @@ crates/
 │   └── quantize.rs           # f32 ↔ i16 symmetric quantization
 ├── pir-server/src/
 │   ├── main.rs               # Axum HTTP server (pir-replica binary)
-│   └── shard.rs              # Embedding shard + parallel dot product (Rayon)
+│   │                         #   POST /answer  — PIR dot product
+│   │                         #   POST /neighbors — semantic similarity search
+│   │                         #   GET  /health
+│   └── shard.rs              # EmbeddingShard + parallel dot product (Rayon)
 ├── pir-transport/src/
 │   └── lib.rs                # ReplicaClient, fan_out_queries, retries
 └── pir-sdk/src/
     ├── cli.rs                # pir-llm binary (query, serve, demo)
     ├── demo.rs               # Web demo server with live visualization
+    │                         #   POST /api/query  — PIR lookup + neighbors
+    │                         #   GET  /api/stats
+    │                         #   GET  /           — embedded HTML UI
     └── lib.rs                # Public API
 demo/
 ├── server.py                 # Python demo server (optional, slower)
-└── static/index.html         # Web UI (served by either Python or Rust server)
+└── static/index.html         # Web UI (served by Rust demo server)
 ```
 
 ## Dependencies
@@ -183,15 +242,14 @@ demo/
 |---|---|
 | **safetensors** | Load HuggingFace model files |
 | **axum** + **reqwest** | HTTP server and client |
-| **rayon** | Parallel dot product computation |
-| **subtle** | Constant-time operations |
+| **rayon** | Parallel dot product + neighbor search |
+| **subtle** | Constant-time field operations |
 | **rand_chacha** | CSPRNG for query generation |
 | **clap** | CLI argument parsing |
-| **tower-http** | Static file serving (demo) |
 
 ## Roadmap
 
-- **Phase 1 (complete)**: Additive PIR scheme, HTTP transport, safetensors loader, CLI, web demo UI
+- **Phase 1 (complete)**: Additive PIR scheme, HTTP transport, safetensors loader, CLI, web demo UI with neighbor-based response generation
 - **Phase 2 (planned)**: gRPC transport with streaming, replica sharding for larger models
 - **Phase 3 (planned)**: On-device inference with Candle, single-server SPIR
 

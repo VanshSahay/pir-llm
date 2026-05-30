@@ -41,6 +41,35 @@ impl EmbeddingShard {
     /// where fq maps i16 values to F_q: non-negative values stay as-is,
     /// negative values become M31 + value (i.e., the canonical mod-M31 representation).
     ///
+    /// Find the top-k most similar tokens to a query embedding by dot product.
+    ///
+    /// The query is an f32 embedding (already dequantized). We compute dot products
+    /// against the stored i16 table rows. Returns (token_id, score) pairs sorted
+    /// by descending score.
+    pub fn find_neighbors(&self, embedding: &[f32], k: usize) -> Vec<(usize, f32)> {
+        assert_eq!(embedding.len(), self.d_model);
+
+        let d_model = self.d_model;
+
+        // Compute dot product for each row in parallel
+        let mut scores: Vec<(usize, f32)> = (0..self.vocab_size)
+            .into_par_iter()
+            .map(|token_id| {
+                let row_start = token_id * d_model;
+                let mut dot = 0.0f32;
+                for d in 0..d_model {
+                    dot += embedding[d] * self.data[row_start + d] as f32;
+                }
+                (token_id, dot)
+            })
+            .collect();
+
+        // Sort descending by score and take top k
+        scores.sort_unstable_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        scores.truncate(k);
+        scores
+    }
+
     /// Uses rayon for parallel computation across rows.
     /// Uses u128 accumulator to avoid overflow.
     pub fn dot_product_mod_p(&self, query: &[FieldElement]) -> Vec<FieldElement> {

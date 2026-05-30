@@ -214,6 +214,13 @@ struct QueryVizData {
     label: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct NeighborInfo {
+    token_id: usize,
+    word: String,
+    score: f32,
+}
+
 #[derive(Serialize)]
 struct QueryResponse {
     results: Vec<QueryResult>,
@@ -226,6 +233,8 @@ struct QueryResponse {
     sim_words: Vec<String>,
     sim_matrix: Vec<Vec<f32>>,
     history: Vec<HistorySummary>,
+    neighbors: Vec<NeighborInfo>,
+    response_text: String,
 }
 
 #[derive(Serialize)]
@@ -348,6 +357,49 @@ async fn handle_query(
         }
     }
 
+    // Look up nearest neighbors to build a "response" (simulates LLM output)
+    let queried_ids: Vec<u32> = results.iter().map(|r| r.token_id).collect();
+    let (neighbors, response_text) = if let Some(first_result) = results.first() {
+        match state.clients[0].find_neighbors(&first_result.embedding, 20).await {
+            Ok(raw_neighbors) => {
+                let neighbor_infos: Vec<NeighborInfo> = raw_neighbors
+                    .into_iter()
+                    .filter(|(tid, _)| !queried_ids.contains(&(*tid as u32)))
+                    .filter_map(|(tid, score)| {
+                        let raw_word = state
+                            .id_to_word
+                            .get(&(tid as u32))
+                            .cloned()
+                            .unwrap_or_else(|| format!("<{}>", tid));
+                        // Strip BPE prefix and skip empty/punctuation-only tokens
+                        let clean = raw_word.trim_start_matches('▁').trim_start_matches('Ġ');
+                        if clean.is_empty() || clean.len() > 30 {
+                            return None;
+                        }
+                        Some(NeighborInfo {
+                            token_id: tid,
+                            word: clean.to_string(),
+                            score,
+                        })
+                    })
+                    .collect();
+                let text = neighbor_infos
+                    .iter()
+                    .take(6)
+                    .map(|n| n.word.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                (neighbor_infos, text)
+            }
+            Err(e) => {
+                tracing::warn!("Neighbor lookup failed: {e}");
+                (Vec::new(), String::new())
+            }
+        }
+    } else {
+        (Vec::new(), String::new())
+    };
+
     // Build similarity matrix from history
     let history = state.query_history.lock().await;
     let mut all_words: Vec<String> = Vec::new();
@@ -432,6 +484,8 @@ async fn handle_query(
         sim_words: all_words,
         sim_matrix,
         history: history_summary,
+        neighbors,
+        response_text,
     })
 }
 

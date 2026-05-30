@@ -27,6 +27,37 @@ struct AnswerResponse {
     answer: Vec<u32>,
 }
 
+#[derive(serde::Deserialize)]
+struct NeighborsRequest {
+    embedding: Vec<f32>,
+    k: usize,
+}
+
+#[derive(serde::Serialize)]
+struct NeighborInfo {
+    token_id: usize,
+    score: f32,
+}
+
+#[derive(serde::Serialize)]
+struct NeighborsResponse {
+    neighbors: Vec<NeighborInfo>,
+}
+
+/// POST /neighbors — find top-k similar tokens by dot product.
+async fn handle_neighbors(
+    State(state): State<AppState>,
+    Json(req): Json<NeighborsRequest>,
+) -> Json<NeighborsResponse> {
+    let results = state.shard.find_neighbors(&req.embedding, req.k);
+    Json(NeighborsResponse {
+        neighbors: results
+            .into_iter()
+            .map(|(token_id, score)| NeighborInfo { token_id, score })
+            .collect(),
+    })
+}
+
 /// POST /answer — compute dot_product(query, embedding_table) mod M31.
 async fn handle_answer(
     State(state): State<AppState>,
@@ -86,6 +117,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/answer", post(handle_answer))
+        .route("/neighbors", post(handle_neighbors))
         .route("/health", axum::routing::get(handle_health))
         .with_state(state);
 

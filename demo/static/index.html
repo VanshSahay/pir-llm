@@ -255,18 +255,73 @@
 
   /* ── Response ── */
   #response-panel {
-    max-height: 340px;
     overflow-y: auto;
   }
-  #response-content {
+  .llm-response {
+    background: #000;
+    border: 2px solid var(--lime);
+    padding: 20px 24px;
+    margin-bottom: 16px;
+  }
+  .llm-response .label {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: var(--lime);
+    margin-bottom: 10px;
+  }
+  .llm-response .resp-text {
+    font-family: 'DM Sans', sans-serif;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.5;
+    letter-spacing: -0.3px;
+  }
+  .neighbor-tokens {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 14px;
+  }
+  .neighbor-chip {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border: 2px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+  }
+  .neighbor-chip .score {
+    color: var(--muted);
+    font-weight: 400;
+    margin-left: 6px;
+  }
+  .embed-raw-toggle {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 8px 0;
+    user-select: none;
+  }
+  .embed-raw-toggle:hover { color: var(--text); }
+  #embed-raw {
     font-family: 'Space Mono', monospace;
     font-size: 11px;
     line-height: 1.8;
-    color: var(--cyan);
     background: #000;
     border: 2px solid var(--border);
     padding: 16px 20px;
     word-break: break-all;
+    max-height: 200px;
+    overflow-y: auto;
   }
   .resp-header {
     font-family: 'Space Mono', monospace;
@@ -361,7 +416,16 @@
   <section class="card full" id="response-panel">
     <h2>Response</h2>
     <div id="response-content">
-      <p class="empty">Query a word to see the retrieved embedding.</p>
+      <div class="llm-response" id="llm-response-block" style="display:none">
+        <div class="label">LLM Response</div>
+        <div class="resp-text" id="llm-response-text"></div>
+        <div class="neighbor-tokens" id="neighbor-chips"></div>
+      </div>
+      <div class="embed-raw-toggle" id="embed-raw-toggle" style="display:none" onclick="toggleRawEmbed()">
+        &#9654; Raw Embedding Values
+      </div>
+      <div id="embed-raw" style="display:none"></div>
+      <p class="empty" id="resp-empty">Query a word to see the retrieved embedding.</p>
     </div>
   </section>
 
@@ -430,7 +494,7 @@ async function doQuery() {
 
     if (data.query_vectors) renderQueryVectors(data.query_vectors, data.queried_token);
     renderEmbedding(data.results);
-    renderResponse(data.results, data.d_model);
+    renderResponse(data.results, data.d_model, data.neighbors, data.response_text);
     if (data.sim_words && data.sim_words.length > 1) renderSimMatrix(data.sim_words, data.sim_matrix);
     renderHistory(data.history);
 
@@ -499,12 +563,27 @@ function renderQueryVectors(queryVecs, queriedToken) {
   }
 }
 
-// ── Response values ──
-function renderResponse(results, dModel) {
-  const container = document.getElementById('response-content');
-  if (!results.length) return;
+// ── Response ──
+function renderResponse(results, dModel, neighbors, responseText) {
+  document.getElementById('resp-empty').style.display = 'none';
 
-  // For multi-token, show all
+  // Show LLM-like response if we have neighbors
+  const llmBlock = document.getElementById('llm-response-block');
+  if (neighbors && neighbors.length && responseText) {
+    llmBlock.style.display = 'block';
+    document.getElementById('llm-response-text').textContent = responseText;
+
+    let chips = '';
+    for (const n of neighbors) {
+      chips += `<span class="neighbor-chip">${n.word}<span class="score">${n.score.toFixed(1)}</span></span>`;
+    }
+    document.getElementById('neighbor-chips').innerHTML = chips;
+  } else {
+    llmBlock.style.display = 'none';
+  }
+
+  // Build raw embedding view (hidden by default)
+  if (!results.length) return;
   let html = '';
   for (const r of results) {
     html += `<div class="resp-header">Token <b>${r.word}</b> (id=${r.token_id}) &mdash; ${dModel} dimensions</div>`;
@@ -517,7 +596,22 @@ function renderResponse(results, dModel) {
     }
     html += '</div>';
   }
-  container.innerHTML = html;
+  document.getElementById('embed-raw').innerHTML = html;
+  document.getElementById('embed-raw').style.display = 'none';
+  document.getElementById('embed-raw-toggle').style.display = 'block';
+  document.getElementById('embed-raw-toggle').innerHTML = '&#9654; Raw Embedding Values';
+}
+
+function toggleRawEmbed() {
+  const el = document.getElementById('embed-raw');
+  const toggle = document.getElementById('embed-raw-toggle');
+  if (el.style.display === 'none') {
+    el.style.display = 'block';
+    toggle.innerHTML = '&#9660; Raw Embedding Values';
+  } else {
+    el.style.display = 'none';
+    toggle.innerHTML = '&#9654; Raw Embedding Values';
+  }
 }
 
 // ── Embedding bar chart ──

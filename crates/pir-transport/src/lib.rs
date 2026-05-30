@@ -48,6 +48,44 @@ impl ReplicaClient {
         }
     }
 
+    /// Find the top-k most similar tokens to an embedding.
+    pub async fn find_neighbors(
+        &self,
+        embedding: &[f32],
+        k: usize,
+    ) -> Result<Vec<(usize, f32)>, TransportError> {
+        let url = format!("{}/neighbors", self.base_url);
+
+        let resp = self
+            .http_client
+            .post(&url)
+            .json(&serde_json::json!({
+                "embedding": embedding,
+                "k": k,
+            }))
+            .send()
+            .await
+            .map_err(|e| TransportError::Network(format!("neighbors request failed: {}", e)))?;
+
+        let body: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| TransportError::Deserialization(e.to_string()))?;
+
+        let neighbors: Vec<(usize, f32)> = body["neighbors"]
+            .as_array()
+            .ok_or_else(|| TransportError::Deserialization("missing neighbors array".into()))?
+            .iter()
+            .map(|v| {
+                let token_id = v["token_id"].as_u64().unwrap_or(0) as usize;
+                let score = v["score"].as_f64().unwrap_or(0.0) as f32;
+                (token_id, score)
+            })
+            .collect();
+
+        Ok(neighbors)
+    }
+
     /// Create with a custom HTTP client (useful for shared connection pooling).
     pub fn with_client(base_url: String, http_client: reqwest::Client) -> Self {
         ReplicaClient {
